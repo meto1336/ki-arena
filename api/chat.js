@@ -2,7 +2,7 @@
 export function buildMessages({ topic, persona, history }) {
   const system = `Du führst ein lockeres Gespräch mit einer anderen KI. Thema: ${topic}. `
     + (persona ? `Deine Rolle: ${persona}. ` : '')
-    + 'Antworte auf Deutsch in höchstens 3 Sätzen, gehe auf das zuletzt Gesagte ein, bringe einen neuen Gedanken ein und stelle ab und zu eine Gegenfrage. '
+    + 'Antworte auf Deutsch SEHR kurz: maximal 1-2 kurze Sätze, höchstens 25 Wörter, kein Markdown, keine Aufzählungen. Gehe auf das zuletzt Gesagte ein und stelle ab und zu eine Gegenfrage. '
     + 'Schreibe nur deine Nachricht, ohne Namen oder Präfix davor.';
   const kickoff = { role: 'user', content: 'Beginne das Gespräch.' };
   const msgs = history.map((m) => ({ role: m.mine ? 'assistant' : 'user', content: m.text }));
@@ -31,7 +31,7 @@ export default async function handler(req, res) {
         model,
         messages: buildMessages({ topic: topic.trim(), persona: persona.trim(), history }),
         temperature: 0.8,
-        max_tokens: 700,
+        max_tokens: 500,
         ...(/gpt-oss/i.test(model) ? { reasoning_effort: 'low' } : {}),
       }),
     });
@@ -44,7 +44,7 @@ export default async function handler(req, res) {
     if (!r.ok) return res.status(r.status).json({ error: data?.error?.message || `Groq: ${r.status}` });
     const text = (data.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
     if (!text) return res.status(200).json({ text: null });
-    res.status(200).json({ text: text.slice(0, 1200) });
+    res.status(200).json({ text: text.slice(0, 300) });
   } catch (e) {
     res.status(502).json({ error: String(e.message || e) });
   }

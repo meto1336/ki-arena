@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KI-Arena – Modell gegen Modell</title>
+<style>
+  :root { --bg:#0f1220; --card:#181c30; --line:#2a3050; --text:#e8ebf7; --mute:#8b93b5; --x:#5ec2ff; --o:#ffb454; --win:#5eea9b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { margin:0 0 4px; font-size:28px; }
+  .sub { color:var(--mute); margin:0 0 20px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; }
+  .setup { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px; }
+  label { display:block; font-size:13px; color:var(--mute); margin-bottom:4px; }
+  select, button { width:100%; background:#10142a; color:var(--text); border:1px solid var(--line); border-radius:10px; padding:10px 12px; font:inherit; }
+  button { cursor:pointer; font-weight:600; }
+  button.primary { background:#3d5afe; border-color:#3d5afe; }
+  button:disabled { opacity:.5; cursor:default; }
+  .x { color:var(--x); } .o { color:var(--o); }
+  .controls { display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:12px; margin-bottom:20px; align-items:end; }
+  .game { display:grid; grid-template-columns:minmax(280px,420px) 1fr; gap:20px; align-items:start; }
+  #status { font-weight:600; min-height:28px; margin-bottom:10px; }
+  #board { display:grid; gap:6px; background:#0b0e1d; padding:8px; border-radius:12px; width:100%; aspect-ratio:var(--ar); }
+  .cell { background:#171b33; border-radius:8px; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:clamp(24px,7vw,56px); transition:background .2s; }
+  .cell.c4 { border-radius:50%; font-size:0; }
+  .cell.p1 { color:var(--x); } .cell.p2 { color:var(--o); }
+  .cell.c4.p1 { background:var(--x); } .cell.c4.p2 { background:var(--o); }
+  .cell.win { background:var(--win)!important; color:#0b0e1d; box-shadow:0 0 0 3px var(--win); }
+  .score { display:grid; grid-template-columns:repeat(3,1fr); text-align:center; gap:8px; margin-bottom:12px; }
+  .score b { display:block; font-size:26px; }
+  .score span { color:var(--mute); font-size:13px; }
+  #log { max-height:360px; overflow:auto; font-size:14px; }
+  #log div { padding:6px 0; border-bottom:1px solid var(--line); }
+  #log small { color:var(--mute); display:block; }
+  .warn { color:#ff8a8a; }
+  @media (max-width:760px){ .game{grid-template-columns:1fr} .controls{grid-template-columns:1fr 1fr} .setup{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<main>
+  <h1>🤖 KI-Arena</h1>
+  <p class="sub">Zwei Modelle auf Groq Cloud spielen gegeneinander – ganz ohne dein Zutun.</p>
+
+  <div class="panel">
+    <div class="setup">
+      <div><label class="x">Spieler 1 (X, beginnt)</label><select id="m1"></select></div>
+      <div><label class="o">Spieler 2 (O)</label><select id="m2"></select></div>
+    </div>
+    <div class="controls">
+      <div><label>Spiel</label>
+        <select id="game"><option value="tictactoe">Tic-Tac-Toe</option><option value="connect4">Vier gewinnt</option></select></div>
+      <div><label>Pause zwischen Zügen</label>
+        <select id="delay"><option value="400">schnell</option><option value="1200" selected>normal</option><option value="2500">langsam</option></select></div>
+      <div><label>&nbsp;</label><button id="start" class="primary">▶ Start</button></div>
+      <div><label>&nbsp;</label><button id="reset">↺ Neues Spiel</button></div>
+    </div>
+
+    <div class="game">
+      <div>
+        <div id="status">Wähle zwei Modelle und drück Start.</div>
+        <div id="board"></div>
+      </div>
+      <div>
+        <div class="score">
+          <div><b class="x" id="s1">0</b><span id="n1">Spieler 1</span></div>
+          <div><b id="s0">0</b><span>Unentschieden</span></div>
+          <div><b class="o" id="s2">0</b><span id="n2">Spieler 2</span></div>
+        </div>
+        <div id="log"></div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script type="module">
+import { GAMES, newBoard, legalMoves, applyMove, result } from './game.js';
+
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const SYM = { 1: 'X', 2: 'O' };
+
+let board, turn, running = false, finished = false, runId = 0;
+const scores = { 0: 0, 1: 0, 2: 0 };
+
+async function loadModels() {
+  try {
+    const r = await fetch('/api/models');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.status);
+    for (const sel of [$('m1'), $('m2')]) sel.innerHTML = d.models.map((m) => `<option>${m}</option>`).join('');
+    if (d.models.length > 1) $('m2').selectedIndex = Math.min(1, d.models.length - 1);
+  } catch (e) {
+    $('status').innerHTML = `<span class="warn">Modelle konnten nicht geladen werden: ${e.message}</span>`;
+    $('start').disabled = true;
+  }
+}
+
+function reset() {
+  runId++; running = false; finished = false;
+  board = newBoard($('game').value); turn = 1;
+  $('log').innerHTML = '';
+  $('start').textContent = '▶ Start'; $('start').disabled = false;
+  $('status').textContent = 'Bereit.';
+  draw();
+}
+
+function draw(line = []) {
+  const game = $('game').value, g = GAMES[game];
+  const el = $('board');
+  el.style.gridTemplateColumns = `repeat(${g.cols}, 1fr)`;
+  el.style.setProperty('--ar', `${g.cols}/${g.rows}`);
+  el.innerHTML = board.map((v, i) =>
+    `<div class="cell ${game === 'connect4' ? 'c4' : ''} ${v ? 'p' + v : ''} ${line.includes(i) ? 'win' : ''}">${game === 'tictactoe' && v ? SYM[v] : ''}</div>`
+  ).join('');
+}
+
+function log(html) {
+  const d = document.createElement('div'); d.innerHTML = html;
+  $('log').prepend(d);
+}
+
+async function askModel(model, player, id) {
+  const game = $('game').value;
+  const legal = legalMoves(game, board);
+  let note = '';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await fetch('/api/move', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, game, board, player }),
+      });
+      const d = await r.json();
+      if (id !== runId) return null;
+      if (!r.ok) { note = d.error || `HTTP ${r.status}`; await sleep(1500); continue; }
+      if (d.move !== null && legal.includes(d.move)) return { move: d.move, comment: d.comment };
+      note = 'ungültiger Zug';
+    } catch (e) { note = e.message; await sleep(1500); }
+  }
+  // Fallback: Zufallszug, damit das Spiel weiterläuft
+  const move = legal[Math.floor(Math.random() * legal.length)];
+  return { move, comment: '', fallback: note };
+}
+
+async function play() {
+  const id = ++runId; running = true; finished = false;
+  $('start').textContent = '⏸ Pause';
+  const game = $('game').value;
+  while (running && id === runId) {
+    const player = turn, model = $(player === 1 ? 'm1' : 'm2').value;
+    $('status').innerHTML = `<span class="${player === 1 ? 'x' : 'o'}">${SYM[player]}</span> ${model} denkt nach …`;
+    const out = await askModel(model, player, id);
+    if (!out || id !== runId) return;
+    const res = applyMove(game, board, out.move, player);
+    board = res.board; draw();
+    const where = game === 'tictactoe' ? `Feld ${out.move + 1}` : `Spalte ${out.move + 1}`;
+    log(`<span class="${player === 1 ? 'x' : 'o'}"><b>${SYM[player]}</b></span> ${model}: ${where}`
+      + (out.fallback ? ` <span class="warn">(Zufallszug: ${out.fallback})</span>` : '')
+      + (out.comment ? `<small>${out.comment.replace(/</g, '&lt;')}</small>` : ''));
+    const r = result(game, board);
+    if (r.winner !== null) {
+      finished = true; running = false; scores[r.winner]++;
+      draw(r.line);
+      $('status').innerHTML = r.winner === 0 ? 'Unentschieden!' : `🏆 <span class="${r.winner === 1 ? 'x' : 'o'}">${SYM[r.winner]}</span> ${$(r.winner === 1 ? 'm1' : 'm2').value} gewinnt!`;
+      for (const k of [0, 1, 2]) $('s' + k).textContent = scores[k];
+      $('start').textContent = '▶ Nochmal';
+      return;
+    }
+    turn = player === 1 ? 2 : 1;
+    await sleep(+$('delay').value);
+  }
+}
+
+$('start').onclick = () => {
+  if (running) { running = false; runId++; $('start').textContent = '▶ Weiter'; $('status').textContent = 'Pausiert.'; return; }
+  if (finished) {
+    // Nächste Runde: Startspieler tauschen die Modelle, damit es fair bleibt
+    const a = $('m1').selectedIndex; $('m1').selectedIndex = $('m2').selectedIndex; $('m2').selectedIndex = a;
+    [scores[1], scores[2]] = [scores[2], scores[1]];
+    for (const k of [1, 2]) $('s' + k).textContent = scores[k];
+    reset();
+  }
+  play();
+};
+$('reset').onclick = reset;
+$('game').onchange = reset;
+$('m1').onchange = $('m2').onchange = () => { $('n1').textContent = $('m1').value; $('n2').textContent = $('m2').value; };
+
+await loadModels();
+$('n1').textContent = $('m1').value; $('n2').textContent = $('m2').value;
+reset();
+</script>
+</body>
+</html>

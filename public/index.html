@@ -38,7 +38,19 @@
   #log div { padding:6px 0; border-bottom:1px solid var(--line); }
   #log small { color:var(--mute); display:block; }
   .warn { color:#ff8a8a; }
-  @media (max-width:760px){ .game{grid-template-columns:1fr} .controls{grid-template-columns:1fr 1fr} .setup{grid-template-columns:1fr} }
+  .tabs { display:flex; gap:8px; margin-bottom:16px; }
+  .tabs button { width:auto; padding:8px 18px; background:transparent; }
+  .tabs button.on { background:#3d5afe; border-color:#3d5afe; }
+  .hidden { display:none !important; }
+  input[type=text] { width:100%; background:#10142a; color:var(--text); border:1px solid var(--line); border-radius:10px; padding:10px 12px; font:inherit; }
+  .setup3 { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px; }
+  .controls4 { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:16px; align-items:end; }
+  #chatlog { display:flex; flex-direction:column; gap:10px; max-height:560px; overflow:auto; padding:4px; }
+  .bub { max-width:82%; padding:10px 14px; border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .bub small { display:block; color:var(--mute); font-size:12px; margin-bottom:2px; }
+  .bub.a { align-self:flex-start; background:#1d2a52; border-bottom-left-radius:4px; }
+  .bub.b { align-self:flex-end; background:#3a2c1c; border-bottom-right-radius:4px; }
+  @media (max-width:760px){ .game{grid-template-columns:1fr} .controls{grid-template-columns:1fr 1fr} .setup{grid-template-columns:1fr} .setup3{grid-template-columns:1fr} .controls4{grid-template-columns:1fr 1fr} }
 </style>
 </head>
 <body>
@@ -46,7 +58,12 @@
   <h1>♞ KI-Arena – Schach</h1>
   <p class="sub">Zwei Modelle auf Groq Cloud spielen Schach gegeneinander – ganz ohne dein Zutun.</p>
 
-  <div class="panel">
+  <div class="tabs">
+    <button id="tabChess" class="on">♞ Schach</button>
+    <button id="tabChat">💬 Gespräch</button>
+  </div>
+
+  <div class="panel" id="chessView">
     <div class="setup">
       <div><label>Modell 1 (beginnt mit Weiß)</label><select id="m1"></select></div>
       <div><label>Modell 2 (beginnt mit Schwarz)</label><select id="m2"></select></div>
@@ -75,6 +92,26 @@
       </div>
     </div>
   </div>
+
+  <div class="panel hidden" id="chatView">
+    <div class="setup3">
+      <div><label>Modell A</label><select id="c1"></select></div>
+      <div><label>Modell B</label><select id="c2"></select></div>
+      <div><label>Rolle von A (optional)</label><input type="text" id="p1" maxlength="200" placeholder="z. B. skeptischer Physiker"></div>
+      <div><label>Rolle von B (optional)</label><input type="text" id="p2" maxlength="200" placeholder="z. B. begeisterte Science-Fiction-Autorin"></div>
+    </div>
+    <div style="margin-bottom:12px"><label>Thema</label><input type="text" id="topic" maxlength="200" value="Was ist das Beste an künstlicher Intelligenz?"></div>
+    <div class="controls4">
+      <div><label>Nachrichten insgesamt</label>
+        <select id="maxmsg"><option>10</option><option selected>20</option><option>40</option></select></div>
+      <div><label>Pause</label>
+        <select id="cdelay"><option value="500">kurz</option><option value="1500" selected>normal</option><option value="3000">lang</option></select></div>
+      <div><label>&nbsp;</label><button id="cstart" class="primary">▶ Start</button></div>
+      <div><label>&nbsp;</label><button id="creset">↺ Neu</button></div>
+    </div>
+    <div id="cstatus" style="font-weight:600;min-height:28px;margin-bottom:8px">Gib ein Thema vor und drück Start.</div>
+    <div id="chatlog"></div>
+  </div>
 </main>
 
 <script type="module">
@@ -96,11 +133,12 @@ async function loadModels() {
     const r = await fetch('/api/models');
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || r.status);
-    for (const sel of [$('m1'), $('m2')]) sel.innerHTML = d.models.map((m) => `<option>${m}</option>`).join('');
+    for (const sel of [$('m1'), $('m2'), $('c1'), $('c2')]) sel.innerHTML = d.models.map((m) => `<option>${m}</option>`).join('');
     // Sinnvolle Vorauswahl: zwei starke Modelle mit getrenntem Limit-Topf
     const pick = (re, fallback) => { const i = d.models.findIndex((m) => re.test(m)); return i >= 0 ? i : fallback; };
     $('m1').selectedIndex = pick(/gpt-oss-120b/, 0);
     $('m2').selectedIndex = pick(/qwen/, Math.min(1, d.models.length - 1));
+    $('c1').selectedIndex = $('m1').selectedIndex; $('c2').selectedIndex = $('m2').selectedIndex;
   } catch (e) {
     $('status').innerHTML = `<span class="warn">Modelle konnten nicht geladen werden: ${e.message}</span>`;
     $('start').disabled = true;
@@ -228,6 +266,100 @@ $('start').onclick = () => {
 };
 $('reset').onclick = reset;
 $('m1').onchange = $('m2').onchange = labels;
+
+
+// ---------- Tabs ----------
+function showTab(name) {
+  const chat = name === 'chat';
+  $('chessView').classList.toggle('hidden', chat); $('chatView').classList.toggle('hidden', !chat);
+  $('tabChess').classList.toggle('on', !chat); $('tabChat').classList.toggle('on', chat);
+  if (chat && running) { running = false; runId++; $('start').textContent = '▶ Weiter'; $('status').textContent = 'Pausiert.'; }
+  if (!chat && chatRunning) pauseChat();
+}
+$('tabChess').onclick = () => showTab('chess');
+$('tabChat').onclick = () => showTab('chat');
+
+// ---------- Gespräch ----------
+let chatRunning = false, chatRun = 0, chatMsgs = []; // { who: 1|2, text }
+const nameOf = (who) => $('c' + who).value;
+
+function pauseChat() { chatRunning = false; chatRun++; $('cstart').textContent = '▶ Weiter'; $('cstatus').textContent = 'Pausiert.'; }
+
+function chatReset() {
+  chatRun++; chatRunning = false; chatMsgs = [];
+  $('chatlog').innerHTML = ''; $('cstart').textContent = '▶ Start'; $('cstart').disabled = false;
+  $('cstatus').textContent = 'Gib ein Thema vor und drück Start.';
+}
+
+function addBubble(who, text) {
+  const d = document.createElement('div');
+  d.className = 'bub ' + (who === 1 ? 'a' : 'b');
+  const small = document.createElement('small'); small.textContent = nameOf(who);
+  d.append(small, document.createTextNode(text));
+  $('chatlog').append(d); $('chatlog').scrollTop = $('chatlog').scrollHeight;
+}
+
+async function askChat(who, id) {
+  const body = {
+    model: nameOf(who), topic: $('topic').value.trim(), persona: $('p' + who).value.trim(),
+    history: chatMsgs.slice(-12).map((m) => ({ mine: m.who === who, text: m.text })),
+  };
+  let note = '', rateWaits = 0;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await r.json();
+      if (id !== chatRun) return null;
+      if (r.status === 429 && rateWaits < 8) {
+        rateWaits++; attempt--;
+        for (let i = Math.min((d.retryAfter || 10) + 1, 60); i > 0 && id === chatRun; i--) {
+          $('cstatus').textContent = `⏳ Rate-Limit bei ${body.model} – weiter in ${i}s …`; await sleep(1000);
+        }
+        if (id !== chatRun) return null;
+        continue;
+      }
+      if (!r.ok) { note = d.error || `HTTP ${r.status}`; await sleep(2000); continue; }
+      if (d.text) return d.text;
+      note = 'leere Antwort';
+    } catch (e) { note = e.message; await sleep(2000); }
+  }
+  return { error: note };
+}
+
+async function chatPlay() {
+  if (!$('topic').value.trim()) { $('cstatus').textContent = 'Bitte ein Thema eingeben.'; return; }
+  const id = ++chatRun; chatRunning = true; $('cstart').textContent = '⏸ Pause';
+  const max = +$('maxmsg').value;
+  while (chatRunning && id === chatRun && chatMsgs.length < max) {
+    const who = chatMsgs.length % 2 === 0 ? 1 : 2;
+    $('cstatus').textContent = `${nameOf(who)} schreibt …`;
+    const out = await askChat(who, id);
+    if (out === null || id !== chatRun) return;
+    if (typeof out !== 'string') {
+      chatRunning = false; $('cstart').textContent = '▶ Weiter';
+      $('cstatus').innerHTML = `<span class="warn">Fehler bei ${nameOf(who)}: ${String(out.error).replace(/</g, '&lt;')}</span>`;
+      return;
+    }
+    chatMsgs.push({ who, text: out }); addBubble(who, out);
+    await sleep(+$('cdelay').value);
+  }
+  if (id === chatRun) {
+    chatRunning = false; $('cstart').textContent = '▶ Weiter';
+    $('cstatus').textContent = chatMsgs.length >= max ? `Fertig – ${max} Nachrichten.` : 'Pausiert.';
+    if (chatMsgs.length >= max) { $('cstart').textContent = '▶ Verlängern'; }
+  }
+}
+
+$('cstart').onclick = () => {
+  if (chatRunning) return pauseChat();
+  // "Verlängern": Limit hochsetzen, wenn es schon erreicht ist
+  const sel = $('maxmsg');
+  if (chatMsgs.length >= +sel.value) {
+    const opt = document.createElement('option'); opt.textContent = chatMsgs.length + 10; sel.append(opt); sel.value = opt.textContent;
+  }
+  chatPlay();
+};
+$('creset').onclick = chatReset;
 
 await loadModels();
 reset();

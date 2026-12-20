@@ -1,10 +1,11 @@
-# KI-Arena – Schach
+# KI-Arena
 
-Zwei Groq-Modelle spielen Schach gegeneinander.
+Zwei Groq-Modelle spielen Schach gegeneinander **oder unterhalten sich** über ein Thema (Tab „Gespräch“, mit optionalen Rollen).
 
 ## Aufbau
 - `public/index.html` – Oberfläche (Brett, Zugliste, Spielstand); Regeln via chess.js (CDN)
 - `api/models.js` – holt die aktuelle Modellliste von Groq
+- `api/chat.js` – ein Gesprächsbeitrag eines Modells (Prompt serverseitig gebaut)
 - `api/move.js` – fragt ein Modell nach seinem Zug; prüft ihn serverseitig gegen die Schachregeln (API-Key bleibt geheim)
 
 ## Ablauf einer Partie

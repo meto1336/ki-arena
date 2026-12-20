@@ -16,6 +16,10 @@ export function parseMove(text, chess) {
   return null;
 }
 
+function compactBoard(chess) {
+  return chess.board().map((row, i) => `${8 - i} ` + row.map((p) => (p ? (p.color === 'w' ? p.type.toUpperCase() : p.type) : '.')).join(' ')).join('\n') + '\n  a b c d e f g h';
+}
+
 export function buildPrompt(chess, history, tried) {
   const side = chess.turn() === 'w' ? 'Weiß' : 'Schwarz';
   const legal = chess.moves();
@@ -25,7 +29,7 @@ export function buildPrompt(chess, history, tried) {
   }
   const system = 'Du bist ein starker Schachspieler und spielst gegen eine andere KI. Wähle immer einen Zug aus der Liste der erlaubten Züge. '
     + 'Antworte mit höchstens einem kurzen Satz Begründung (Deutsch). Schreibe in die letzte Zeile exakt: MOVE: <Zug in SAN-Notation, z. B. Nf3 oder O-O>';
-  let user = `Du spielst ${side}.\n\nStellung (FEN): ${chess.fen()}\n\nBrett (Großbuchstaben = Weiß, Kleinbuchstaben = Schwarz):\n${chess.ascii()}\n\n`
+  let user = `Du spielst ${side}.\n\nStellung (FEN): ${chess.fen()}\n\nBrett (Großbuchstaben = Weiß, Kleinbuchstaben = Schwarz):\n${compactBoard(chess)}\n\n`
     + `Bisherige Züge: ${pairs.length ? pairs.join(' ') : '(Partiebeginn)'}\n\n`
     + `Erlaubte Züge: ${legal.join(', ')}\n`;
   if (chess.inCheck()) user += '\nAchtung: Dein König steht im Schach.\n';
@@ -62,10 +66,17 @@ export default async function handler(req, res) {
         model,
         messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
         temperature: 0.3,
-        max_tokens: 2500,
+        max_tokens: 1200,
+        ...(/gpt-oss/i.test(model) ? { reasoning_effort: 'low' } : {}),
       }),
     });
     const data = await r.json();
+    if (r.status === 429) {
+      // Rate-Limit: Wartezeit aus Header oder Fehlertext lesen, damit der Client gezielt wartet
+      const msg = data?.error?.message || '';
+      const wait = Number(r.headers.get('retry-after')) || Number(msg.match(/try again in ([\d.]+)s/i)?.[1]) || 10;
+      return res.status(429).json({ error: 'Rate-Limit', retryAfter: Math.ceil(wait) });
+    }
     if (!r.ok) return res.status(r.status).json({ error: data?.error?.message || `Groq: ${r.status}` });
     const text = data.choices?.[0]?.message?.content || '';
     const comment = text.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/MOVE:[\s\S]*$/i, '').trim();

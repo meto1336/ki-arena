@@ -20,6 +20,21 @@ function compactBoard(chess) {
   return chess.board().map((row, i) => `${8 - i} ` + row.map((p) => (p ? (p.color === 'w' ? p.type.toUpperCase() : p.type) : '.')).join(' ')).join('\n') + '\n  a b c d e f g h';
 }
 
+const ORDER = ['k', 'q', 'r', 'b', 'n', 'p'];
+const VAL = { q: 9, r: 5, b: 3, n: 3, p: 1, k: 0 };
+
+// Figurenliste je Farbe ("Weiß: Kg1 Dd1 ...") + Materialbilanz
+function pieceList(chess) {
+  const by = { w: [], b: [] };
+  const mat = { w: 0, b: 0 };
+  for (const row of chess.board()) for (const p of row) if (p) { by[p.color].push(p); mat[p.color] += VAL[p.type]; }
+  const fmt = (arr) => arr.sort((a, b) => ORDER.indexOf(a.type) - ORDER.indexOf(b.type))
+    .map((p) => (p.type === 'p' ? '' : p.type.toUpperCase()) + p.square).join(' ');
+  const diff = mat.w - mat.b;
+  const bal = diff === 0 ? 'Material ausgeglichen' : `${diff > 0 ? 'Weiß' : 'Schwarz'} liegt ${Math.abs(diff)} Bauerneinheiten vorn`;
+  return `Weiß: ${fmt(by.w)}\nSchwarz: ${fmt(by.b)}\n${bal}`;
+}
+
 export function buildPrompt(chess, history, tried) {
   const side = chess.turn() === 'w' ? 'Weiß' : 'Schwarz';
   const legal = chess.moves();
@@ -27,11 +42,12 @@ export function buildPrompt(chess, history, tried) {
   for (let i = 0; i < history.length; i += 2) {
     pairs.push(`${i / 2 + 1}. ${history[i]}${history[i + 1] ? ' ' + history[i + 1] : ''}`);
   }
-  const system = 'Du bist ein starker Schachspieler und spielst gegen eine andere KI. Wähle immer einen Zug aus der Liste der erlaubten Züge. '
+  const system = 'Du bist ein starker Schachspieler und spielst gegen eine andere KI. Wähle immer einen Zug aus der Liste der erlaubten Züge. Prüfe vor dem Ziehen, ob eine deiner Figuren angegriffen ist und ob ein Zug Material gewinnt oder verliert; Matt in einem Zug (#) hat Vorrang. Beziehe dich nur auf Figuren, die in der Figurenliste stehen. '
     + 'Antworte mit höchstens einem kurzen Satz Begründung (Deutsch). Schreibe in die letzte Zeile exakt: MOVE: <Zug in SAN-Notation, z. B. Nf3 oder O-O>';
-  let user = `Du spielst ${side}.\n\nStellung (FEN): ${chess.fen()}\n\nBrett (Großbuchstaben = Weiß, Kleinbuchstaben = Schwarz):\n${compactBoard(chess)}\n\n`
+  let user = `Du spielst ${side}.\n\nStellung (FEN): ${chess.fen()}\n\nFiguren (K=König, Q=Dame, R=Turm, B=Läufer, N=Springer, Bauern nur mit Feld):\n${pieceList(chess)}\n\nBrett (Großbuchstaben = Weiß, Kleinbuchstaben = Schwarz):\n${compactBoard(chess)}\n\n`
+    + (history.length ? `Letzter Zug des Gegners: ${history[history.length - 1]}\n` : '')
     + `Bisherige Züge: ${pairs.length ? pairs.join(' ') : '(Partiebeginn)'}\n\n`
-    + `Erlaubte Züge: ${legal.join(', ')}\n`;
+    + `Erlaubte Züge (x = schlägt, + = Schach, # = Matt): ${legal.join(', ')}\n`;
   if (chess.inCheck()) user += '\nAchtung: Dein König steht im Schach.\n';
   if (tried.length) user += `\nDiese Züge hast du schon versucht und sie wurden abgelehnt: ${tried.join(', ')}. Wähle einen aus der Liste der erlaubten Züge.\n`;
   user += '\nDein Zug?';
